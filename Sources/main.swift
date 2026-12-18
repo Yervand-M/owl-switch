@@ -15,6 +15,7 @@ enum Pref {
     static let trackpadEdges = "trackpadEdgesEnabled"
     static let cornerTopLeft = "cornerTopLeft"
     static let cornerTopRight = "cornerTopRight"
+    static let cornerBottomRight = "cornerBottomRight"
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -38,7 +39,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         defaults.register(defaults: [Pref.clipboardHistory: true, Pref.finderCut: true, Pref.showDesktop: true,
                                      Pref.trackpadEdges: true, Pref.cornerTopLeft: CornerAction.showDesktop.rawValue,
-                                     Pref.cornerTopRight: CornerAction.mute.rawValue])
+                                     Pref.cornerTopRight: CornerAction.mute.rawValue,
+                                     Pref.cornerBottomRight: CornerAction.showDesktop.rawValue])
 
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         if let button = statusItem.button {
@@ -143,7 +145,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             hint.indentationLevel = 1
             menu.addItem(hint)
             for (title, key) in [("Double-tap Top-Left Corner", Pref.cornerTopLeft),
-                                 ("Double-tap Top-Right Corner", Pref.cornerTopRight)] {
+                                 ("Double-tap Top-Right Corner", Pref.cornerTopRight),
+                                 ("Double-tap Bottom-Right Corner", Pref.cornerBottomRight)] {
                 let parent = item(title, #selector(noop))
                 parent.indentationLevel = 1
                 let sub = NSMenu()

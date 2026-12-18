@@ -18,7 +18,7 @@
 | **Win+V** clipboard history | **⌥ Option+V** opens your last 25 copies (text, images, files). Press **1–9** or pick one, and it pastes. Option sits where the Windows key was. |
 | **Ctrl+X → Ctrl+V** to move files | **⌘X → ⌘V** in Finder moves the files. Normally Finder can't cut files. |
 | **Win+D** show desktop | **⌥ Option+D** clears every window off the screen. Press it again to bring them all back, or open one app from the Dock to bring back just that one. |
-| Volume/brightness sliders, media keys | **Trackpad edges:** slide one finger along the right edge for volume, the left for brightness, the top for keyboard light; swipe the bottom edge to skip tracks. **Double-tap a top corner** for Show Desktop / Mute (pick any of 6 actions in the menu). |
+| Volume/brightness sliders, media keys | **Trackpad edges:** slide one finger along the right edge for volume, the left for brightness, the top for keyboard light; swipe the bottom edge to skip tracks. **Double-tap a corner:** bottom-right minimizes all apps (like Win+D), top-left Show Desktop, top-right Mute; pick any of 6 actions in the menu. |
 | "Never sleep" power plan | **Left-click the owl** and the Mac stays fully awake, even with the lid closed and no external display. Good for AI agents, downloads and builds. |
 
 - 👀 Owl's eyes open: staying awake. 😌 Eyes closed: normal sleep.

@@ -20,7 +20,7 @@ enum MediaKey: Int {
     }
 }
 
-/// What a double tap in a top corner of the trackpad does (chosen in the menu).
+/// What a double tap in a corner of the trackpad does (chosen in the menu).
 enum CornerAction: String, CaseIterable {
     case none, mute, playPause, showDesktop, clipboardHistory, missionControl, lockScreen
 
@@ -41,11 +41,13 @@ enum CornerAction: String, CaseIterable {
 /// in a top corner runs an action.
 ///  • right edge ↕ volume · left edge ↕ screen brightness · top edge ↔ keyboard light
 ///  • bottom edge ← → previous / next track
-///  • double tap top-left / top-right corner: the action picked in the menu
+///  • double tap top-left / top-right / bottom-right corner: the action picked in the menu
 /// Touches come from Apple's private MultitouchSupport framework (the one BetterTouchTool uses).
 /// While a finger slides along an edge the pointer stays where it was.
 final class TrackpadEdges {
-    enum Zone: String { case none, left, right, top, bottom, topLeft, topRight }
+    enum Zone: String { case none, left, right, top, bottom, topLeft, topRight, bottomRight
+        var isCorner: Bool { self == .topLeft || self == .topRight || self == .bottomRight }
+    }
     private enum Mode { case pending, sliding, done, ignored }
 
     static var shared: TrackpadEdges?
@@ -139,7 +141,7 @@ final class TrackpadEdges {
         zone = Self.zone(of: p)
         mode = zone == .none ? .ignored : .pending
         pointer = CGEvent(source: nil)?.location ?? .zero
-        if zone == .topLeft || zone == .topRight {
+        if zone.isCorner {
             cornerTouchTime = ProcessInfo.processInfo.systemUptime
             cornerTouchMoved = false
         }
@@ -152,7 +154,7 @@ final class TrackpadEdges {
             if abs(dy) > 0.02 && abs(dy) > 1.5 * abs(dx) { slide() } else if abs(dx) > 0.04 { mode = .ignored }
         case (.pending, .top), (.pending, .bottom):
             if abs(dx) > 0.02 && abs(dx) > 1.5 * abs(dy) { slide() } else if abs(dy) > 0.04 { mode = .ignored }
-        case (.pending, .topLeft), (.pending, .topRight):
+        case (.pending, .topLeft), (.pending, .topRight), (.pending, .bottomRight):
             if hypot(dx, dy) > 0.03 { mode = .ignored; cornerTouchMoved = true }
         default:
             break
@@ -191,11 +193,11 @@ final class TrackpadEdges {
     }
 
     private func ended(_ time: Double) {
-        let isCorner = zone == .topLeft || zone == .topRight
-        if isCorner && mode == .pending && time - startTime < Self.tapTime {
+        if zone.isCorner && mode == .pending && time - startTime < Self.tapTime {
             if let last = lastTap, last.zone == zone, time - last.time < Self.doubleTapGap {
                 lastTap = nil
-                let key = zone == .topLeft ? Pref.cornerTopLeft : Pref.cornerTopRight
+                let key = zone == .topLeft ? Pref.cornerTopLeft
+                    : zone == .topRight ? Pref.cornerTopRight : Pref.cornerBottomRight
                 let action = CornerAction(rawValue: UserDefaults.standard.string(forKey: key) ?? "") ?? .none
                 Self.log.notice("double tap \(self.zone.rawValue, privacy: .public) → \(action.rawValue, privacy: .public)")
                 DispatchQueue.main.async { self.onCorner(action) }
@@ -215,6 +217,7 @@ final class TrackpadEdges {
     private static func zone(of p: CGPoint) -> Zone {
         if p.y > 1 - corner && p.x < corner { return .topLeft }
         if p.y > 1 - corner && p.x > 1 - corner { return .topRight }
+        if p.y < corner && p.x > 1 - corner { return .bottomRight }
         if p.x < edge { return .left }
         if p.x > 1 - edge { return .right }
         if p.y > 1 - edge { return .top }
