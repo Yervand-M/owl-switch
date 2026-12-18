@@ -1,26 +1,51 @@
 import AppKit
 
 /// Smart dictation (built for Claude and Codex, works in most apps):
-///  1. If no text box has focus, it finds the app's message box (the lowest text box in the window) and focuses it.
-///  2. It starts macOS Dictation from the app's own Edit menu ("Start Dictation").
-///  3. The next Return stops dictation, waits for the last words to land, then presses Return to send.
+///  1. If the app has its own dictation button (Claude's "Dictate", Codex's mic), it presses that one.
+///     Otherwise it focuses the app's message box and starts macOS Dictation from the Edit menu.
+///  2. The next Return stops dictation, waits until the words have landed in the box, then presses Return to send.
 /// Escape (or switching apps) cancels the Return trick and leaves dictation to macOS.
 final class Dictation {
     private let toast: Toast
     private let lock = NSLock()
     private var activePid: pid_t?
+    private var appButton: AXUIElement?   // the app's own dictation button, when it has one
+    private var messageBox: AXUIElement?
     private var startedAt = 0.0
     private static let textRoles: Set<String> = ["AXTextArea", "AXTextField", "AXComboBox", "AXSearchField"]
 
     init(toast: Toast) { self.toast = toast }
 
-    /// Main thread.
-    func start() {
+    private static let claude = "com.anthropic.claudefordesktop", codex = "com.openai.codex"
+
+    /// Main thread. Dictates into Claude or Codex when one is in front; from any other app it brings
+    /// Claude forward first (opening it if needed), then starts dictation there.
+    func start(bringClaude: Bool = true) {
         guard let app = NSWorkspace.shared.frontmostApplication else { return }
+        if bringClaude, ![Self.claude, Self.codex].contains(app.bundleIdentifier ?? "") {
+            if let running = NSRunningApplication.runningApplications(withBundleIdentifier: Self.claude).first {
+                running.activate()
+                whenFront(running.processIdentifier, tries: 25)
+            } else if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: Self.claude) {
+                NSWorkspace.shared.openApplication(at: url, configuration: .init()) { [self] opened, _ in
+                    guard let pid = opened?.processIdentifier else { return }
+                    DispatchQueue.main.async { self.whenFront(pid, tries: 60) }
+                }
+            }
+            return
+        }
         let ax = AXUIElementCreateApplication(app.processIdentifier)
         AXUIElementSetMessagingTimeout(ax, 0.5)
         // Electron apps (Claude, Codex) only build their accessibility tree when asked.
         AXUIElementSetAttributeValue(ax, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+        if let button = dictationButton(ax) {
+            AXUIElementPerformAction(button, "AXPress" as CFString)
+            lock.lock()
+            activePid = app.processIdentifier; startedAt = ProcessInfo.processInfo.systemUptime
+            appButton = button; messageBox = lowestTextBox(ax)?.0
+            lock.unlock()
+            return
+        }
         let delay = hasTextFocus(ax) ? 0.0 : (focusMessageBox(ax) ? 0.25 : 0.0)
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [self] in
             if hasMenuItem(ax, "Stop Dictation", press: false) { return }   // already dictating
@@ -28,7 +53,16 @@ final class Dictation {
                 toast.show("No dictation in this app")
                 return
             }
-            lock.lock(); activePid = app.processIdentifier; startedAt = ProcessInfo.processInfo.systemUptime; lock.unlock()
+            lock.lock(); appButton = nil; activePid = app.processIdentifier; startedAt = ProcessInfo.processInfo.systemUptime; lock.unlock()
+        }
+    }
+
+    /// Waits (up to tries × 0.1 s) for the app to come to the front and settle, then dictates.
+    private func whenFront(_ pid: pid_t, tries: Int) {
+        if NSWorkspace.shared.frontmostApplication?.processIdentifier == pid {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { self.start(bringClaude: false) }
+        } else if tries > 0 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { self.whenFront(pid, tries: tries - 1) }
         }
     }
 
@@ -37,12 +71,19 @@ final class Dictation {
         let code = Key.code(event)
         guard code == 36 || code == 76 || code == 53, Key.modifiers(event).isEmpty, !Key.isRepeat(event) else { return false }
         lock.lock()
-        let pid = activePid
+        let pid = activePid, button = appButton, box = messageBox
         let fresh = ProcessInfo.processInfo.systemUptime - startedAt < 600
-        activePid = nil
+        activePid = nil; appButton = nil; messageBox = nil
         lock.unlock()
         guard let pid, fresh, code != 53,
               NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return false }
+        if let button {
+            DispatchQueue.main.async { [self] in
+                if (attr(button, "AXValue") as? Int ?? 1) != 0 { AXUIElementPerformAction(button, "AXPress" as CFString) }
+                sendWhenSettled(box, last: box.flatMap { attr($0, "AXValue") as? String })
+            }
+            return true
+        }
         DispatchQueue.main.async { [self] in
             let ax = AXUIElementCreateApplication(pid)
             AXUIElementSetMessagingTimeout(ax, 0.5)
@@ -52,6 +93,40 @@ final class Dictation {
             }
         }
         return true
+    }
+
+    /// The app may transcribe after recording stops: wait until the words land in the message box
+    /// (changed, then still for 0.6 s). If the box doesn't change in 2 s the text was already there.
+    private func sendWhenSettled(_ box: AXUIElement?, last: String?, changed: Bool = false, still: Double = 0, waited: Double = 0) {
+        let now = box.flatMap { attr($0, "AXValue") as? String }
+        let changed = changed || now != last
+        let still = now == last ? still + 0.2 : 0
+        let hasText = !(now ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if box == nil || waited >= 10 || (changed && still >= 0.6 && hasText) || (!changed && waited >= 2 && hasText) {
+            KeyboardTap.post(36, flags: [])
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [self] in
+            sendWhenSettled(box, last: now, changed: changed, still: still, waited: waited + 0.2)
+        }
+    }
+
+    /// The app's own dictation button: Claude's "Dictate" checkbox, or a mic / voice-input button.
+    private func dictationButton(_ app: AXUIElement) -> AXUIElement? {
+        guard let window = attr(app, "AXFocusedWindow") ?? attr(app, "AXMainWindow") else { return nil }
+        var queue = [window as! AXUIElement], seen = 0
+        while !queue.isEmpty && seen < 4000 {
+            let e = queue.removeFirst(); seen += 1
+            if ["AXButton", "AXCheckBox"].contains(attr(e, "AXRole") as? String ?? "") {
+                let label = ["AXTitle", "AXDescription", "AXHelp"].compactMap { attr(e, $0) as? String }
+                    .joined(separator: " ").lowercased()
+                if (label.hasPrefix("dictat") || label.contains("start dictation") || label.contains("voice input")
+                    || label.contains("microphone") || label.contains("record voice") || label.contains("dictate"))
+                    && !label.contains("setting") { return e }
+            }
+            queue += children(e)
+        }
+        return nil
     }
 
     // MARK: Accessibility helpers
@@ -84,17 +159,7 @@ final class Dictation {
 
     /// Focuses the lowest editable text box in the front window (the chat composer).
     private func focusMessageBox(_ app: AXUIElement) -> Bool {
-        guard let window = attr(app, "AXFocusedWindow") ?? attr(app, "AXMainWindow") else { return false }
-        var queue = [window as! AXUIElement], best: (AXUIElement, CGRect)?, seen = 0
-        while !queue.isEmpty && seen < 4000 {
-            let e = queue.removeFirst(); seen += 1
-            if Self.textRoles.contains(attr(e, "AXRole") as? String ?? ""), let frame = frame(of: e),
-               frame.width > 100, best == nil || frame.maxY > best!.1.maxY {
-                best = (e, frame)
-            }
-            queue += children(e)
-        }
-        guard let (box, frame) = best else { return false }
+        guard let (box, frame) = lowestTextBox(app) else { return false }
         AXUIElementSetAttributeValue(box, "AXFocused" as CFString, kCFBooleanTrue)
         if !hasTextFocus(app) {   // some web views ignore AXFocused: click it, then put the pointer back
             let back = CGEvent(source: nil)?.location ?? .zero
@@ -107,6 +172,21 @@ final class Dictation {
             CGWarpMouseCursorPosition(back)
         }
         return true
+    }
+
+    /// The lowest wide text box in the front window: the chat composer.
+    private func lowestTextBox(_ app: AXUIElement) -> (AXUIElement, CGRect)? {
+        guard let window = attr(app, "AXFocusedWindow") ?? attr(app, "AXMainWindow") else { return nil }
+        var queue = [window as! AXUIElement], best: (AXUIElement, CGRect)?, seen = 0
+        while !queue.isEmpty && seen < 4000 {
+            let e = queue.removeFirst(); seen += 1
+            if Self.textRoles.contains(attr(e, "AXRole") as? String ?? ""), let frame = frame(of: e),
+               frame.width > 100, best == nil || frame.maxY > best!.1.maxY {
+                best = (e, frame)
+            }
+            queue += children(e)
+        }
+        return best
     }
 
     private func frame(of e: AXUIElement) -> CGRect? {

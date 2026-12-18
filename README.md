@@ -19,7 +19,7 @@
 | **Ctrl+X → Ctrl+V** to move files | **⌘X → ⌘V** in Finder moves the files. Normally Finder can't cut files. |
 | **Win+D** show desktop | **⌥ Option+D** clears every window off the screen. Press it again to bring them all back, or open one app from the Dock to bring back just that one. |
 | Volume/brightness sliders, media keys | **Trackpad edges:** slide one finger along the right edge for volume, the left for brightness, the top for keyboard light; swipe the bottom edge to skip tracks. **Double-tap a corner:** bottom-right minimizes all apps (like Win+D), top-left Show Desktop, top-right **smart dictation**; pick any of 7 actions in the menu. |
-| Win+H voice typing | **Smart dictation:** double-tap the top-right trackpad corner. It finds the app's message box (Claude, Codex, most apps), starts macOS Dictation, and **Return** stops it, waits for the last words and sends. |
+| Win+H voice typing | **Smart dictation:** double-tap the top-right trackpad corner. From any app it brings **Claude** forward and presses Claude's own **Dictate** button (in Codex it uses Codex's mic; elsewhere macOS Dictation). **Return** stops it, waits until your words are in the box, and sends. |
 | "Never sleep" power plan | **Left-click the owl** and the Mac stays fully awake, even with the lid closed and no external display. Good for AI agents, downloads and builds. |
 
 - 👀 Owl's eyes open: staying awake. 😌 Eyes closed: normal sleep.
@@ -115,7 +115,7 @@ The build goes into `.build/`: `Owl Switch.app` (universal: arm64 + x86_64) and 
 | `Sources/ClipboardHistory.swift` | Clipboard history and the ⌥V menu |
 | `Sources/FinderCut.swift` | ⌘X / ⌘V file moving in Finder |
 | `Sources/ShowDesktop.swift` | ⌥D show desktop and bring windows back |
-| `Sources/Dictation.swift` | Smart dictation: focus the message box, start Dictation, Return sends |
+| `Sources/Dictation.swift` | Smart dictation: bring Claude forward, press its Dictate button (or macOS Dictation), Return sends |
 | `Sources/TrackpadEdges.swift` | Trackpad edges (volume, brightness, key light, tracks) and corner double-taps |
 | `Sources/KeyboardTap.swift` | The shared keyboard listener (runs on its own thread) |
 | `Sources/Accessibility.swift` | Accessibility permission helpers |
