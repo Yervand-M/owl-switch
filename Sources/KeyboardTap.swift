@@ -12,7 +12,8 @@ enum Key {
     }
 }
 
-/// One system-wide keyboard tap shared by the shortcut features. Needs Accessibility permission.
+/// One system-wide keyboard tap shared by the shortcut features (it also sees clicks, so trackpad
+/// corner taps can be kept from clicking). Needs Accessibility permission.
 /// It runs on its own thread, so a busy main thread (or a slow clipboard) never delays typing.
 /// Handlers run on that thread for every key press: they return true to swallow it, and may
 /// change the event (e.g. its modifier flags) before it is delivered.
@@ -20,14 +21,17 @@ final class KeyboardTap {
     static let syntheticMarker: Int64 = 0x4F574C   // "OWL": tags key presses we send ourselves
 
     var handlers: [(CGEvent) -> Bool] = []
+    var clickFilter: (() -> Bool)?   // true = swallow this click (and its mouse-up)
     private var tap: CFMachPort?
+    private var swallowingClick = false
 
     func start() -> Bool {
         if tap != nil { return true }
         guard Accessibility.isTrusted,
               let tap = CGEvent.tapCreate(
                 tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
-                eventsOfInterest: CGEventMask(1 << CGEventType.keyDown.rawValue),
+                eventsOfInterest: CGEventMask(1 << CGEventType.keyDown.rawValue | 1 << CGEventType.leftMouseDown.rawValue
+                                               | 1 << CGEventType.leftMouseUp.rawValue),
                 callback: { _, type, event, refcon in
                     Unmanaged<KeyboardTap>.fromOpaque(refcon!).takeUnretainedValue().handle(type, event)
                 },
@@ -52,10 +56,21 @@ final class KeyboardTap {
             if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
             return Unmanaged.passUnretained(event)
         }
-        guard type == .keyDown, event.getIntegerValueField(.eventSourceUserData) != Self.syntheticMarker else {
+        guard event.getIntegerValueField(.eventSourceUserData) != Self.syntheticMarker else {
             return Unmanaged.passUnretained(event)
         }
-        for handler in handlers where handler(event) { return nil }
+        switch type {
+        case .keyDown:
+            for handler in handlers where handler(event) { return nil }
+        case .leftMouseDown where clickFilter?() == true:
+            swallowingClick = true
+            return nil
+        case .leftMouseUp where swallowingClick:
+            swallowingClick = false
+            return nil
+        default:
+            break
+        }
         return Unmanaged.passUnretained(event)
     }
 

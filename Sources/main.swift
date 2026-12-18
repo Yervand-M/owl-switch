@@ -6,11 +6,15 @@ import ServiceManagement
 //  • Clipboard history: Option+V (where the Windows key sits) lists the last 25 copies, like Win+V.
 //  • Finder cut & paste: Cmd+X then Cmd+V moves files, like Ctrl+X / Ctrl+V.
 //  • Show desktop: Option+D clears all windows off the screen and brings them back, like Win+D.
+//  • Trackpad edges and corners: slide an edge for volume, brightness or keyboard light; double-tap a corner.
 
 enum Pref {
     static let clipboardHistory = "clipboardHistoryEnabled"
     static let finderCut = "finderCutEnabled"
     static let showDesktop = "showDesktopEnabled"
+    static let trackpadEdges = "trackpadEdgesEnabled"
+    static let cornerTopLeft = "cornerTopLeft"
+    static let cornerTopRight = "cornerTopRight"
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -21,17 +25,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var historyMenu = HistoryMenu(history: history, toast: toast)
     private lazy var finderCut = FinderCut(toast: toast)
     private let showDesktop = ShowDesktop()
+    private let trackpad = TrackpadEdges()
     private var statusItem: NSStatusItem!
     private var awake = false
     private var keyboardTimer: Timer?
 
     private var shortcutsWanted: Bool {
         defaults.bool(forKey: Pref.clipboardHistory) || defaults.bool(forKey: Pref.finderCut)
-            || defaults.bool(forKey: Pref.showDesktop)
+            || defaults.bool(forKey: Pref.showDesktop) || defaults.bool(forKey: Pref.trackpadEdges)
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        defaults.register(defaults: [Pref.clipboardHistory: true, Pref.finderCut: true, Pref.showDesktop: true])
+        defaults.register(defaults: [Pref.clipboardHistory: true, Pref.finderCut: true, Pref.showDesktop: true,
+                                     Pref.trackpadEdges: true, Pref.cornerTopLeft: CornerAction.showDesktop.rawValue,
+                                     Pref.cornerTopRight: CornerAction.mute.rawValue])
 
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         if let button = statusItem.button {
@@ -47,6 +54,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         history.start()
         let finderCut = self.finderCut
         keyboard.handlers = [{ [weak self] in self?.handleHistoryKey($0) ?? false }, finderCut.handle, showDesktop.handle]
+        let trackpad = self.trackpad
+        keyboard.clickFilter = trackpad.shouldSwallowClick
+        TrackpadEdges.shared = trackpad
+        trackpad.onCorner = { [weak self] in self?.runCorner($0) }
+        _ = trackpad.start()
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil,
+                                                          queue: .main) { _ in _ = trackpad.start() }
         if shortcutsWanted && !Accessibility.isTrusted { Accessibility.prompt() }
         startKeyboardWhenAllowed()
     }
@@ -122,6 +136,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                           on: defaults.bool(forKey: Pref.finderCut)))
         menu.addItem(item("Show Desktop (minimize all)   ⌥D", #selector(toggleShowDesktop),
                           on: defaults.bool(forKey: Pref.showDesktop)))
+        let edgesOn = defaults.bool(forKey: Pref.trackpadEdges)
+        menu.addItem(item("Trackpad Edges & Corners", #selector(toggleTrackpad), on: edgesOn))
+        if edgesOn {
+            let hint = item("Right ↕ volume · Left ↕ brightness · Top ↔ key light · Bottom ↔ tracks", nil)
+            hint.indentationLevel = 1
+            menu.addItem(hint)
+            for (title, key) in [("Double-tap Top-Left Corner", Pref.cornerTopLeft),
+                                 ("Double-tap Top-Right Corner", Pref.cornerTopRight)] {
+                let parent = item(title, #selector(noop))
+                parent.indentationLevel = 1
+                let sub = NSMenu()
+                let current = defaults.string(forKey: key)
+                for action in CornerAction.allCases {
+                    let choice = item(action.title, #selector(pickCorner(_:)), on: action.rawValue == current)
+                    choice.representedObject = [key, action.rawValue]
+                    sub.addItem(choice)
+                }
+                parent.submenu = sub
+                menu.addItem(parent)
+            }
+        }
         if shortcutsWanted && !Accessibility.isTrusted {
             menu.addItem(item("⚠︎ Allow Shortcuts in Accessibility…", #selector(openAccessibility)))
         }
@@ -152,6 +187,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         defaults.set(on, forKey: Pref.clipboardHistory)
         history.isEnabled = on
         if on { askForAccessibility() }
+    }
+
+    @objc private func toggleTrackpad() {
+        let on = !defaults.bool(forKey: Pref.trackpadEdges)
+        defaults.set(on, forKey: Pref.trackpadEdges)
+        if on { askForAccessibility() }
+    }
+
+    @objc private func noop() {}
+
+    @objc private func pickCorner(_ sender: NSMenuItem) {
+        guard let pair = sender.representedObject as? [String], pair.count == 2 else { return }
+        defaults.set(pair[1], forKey: pair[0])
+    }
+
+    private func runCorner(_ action: CornerAction) {
+        switch action {
+        case .none: break
+        case .mute: MediaKey.mute.press()
+        case .playPause: MediaKey.playPause.press()
+        case .showDesktop: showDesktop.toggle()
+        case .clipboardHistory: historyMenu.show()
+        case .missionControl: NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Mission Control.app"))
+        case .lockScreen: KeyboardTap.post(12, flags: [.maskCommand, .maskControl])   // Ctrl+Cmd+Q
+        }
     }
 
     @objc private func toggleShowDesktop() {
