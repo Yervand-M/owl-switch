@@ -16,6 +16,7 @@ enum Pref {
     static let cornerTopLeft = "cornerTopLeft"
     static let cornerTopRight = "cornerTopRight"
     static let cornerBottomRight = "cornerBottomRight"
+    static let edgeLeft = "edgeLeft", edgeRight = "edgeRight", edgeTop = "edgeTop", edgeBottom = "edgeBottom"
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -41,7 +42,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         defaults.register(defaults: [Pref.clipboardHistory: true, Pref.finderCut: true, Pref.showDesktop: true,
                                      Pref.trackpadEdges: true, Pref.cornerTopLeft: CornerAction.showDesktop.rawValue,
                                      Pref.cornerTopRight: CornerAction.dictation.rawValue,
-                                     Pref.cornerBottomRight: CornerAction.showDesktop.rawValue])
+                                     Pref.cornerBottomRight: CornerAction.showDesktop.rawValue,
+                                     Pref.edgeRight: EdgeAction.volume.rawValue, Pref.edgeLeft: EdgeAction.brightness.rawValue,
+                                     Pref.edgeTop: EdgeAction.keyboardLight.rawValue, Pref.edgeBottom: EdgeAction.tracks.rawValue])
 
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         if let button = statusItem.button {
@@ -143,19 +146,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let edgesOn = defaults.bool(forKey: Pref.trackpadEdges)
         menu.addItem(item("Trackpad Edges & Corners", #selector(toggleTrackpad), on: edgesOn))
         if edgesOn {
-            let hint = item("Right ↕ volume · Left ↕ brightness · Top ↔ key light · Bottom ↔ tracks", nil)
-            hint.indentationLevel = 1
-            menu.addItem(hint)
-            for (title, key) in [("Double-tap Top-Left Corner", Pref.cornerTopLeft),
-                                 ("Double-tap Top-Right Corner", Pref.cornerTopRight),
-                                 ("Double-tap Bottom-Right Corner", Pref.cornerBottomRight)] {
-                let parent = item(title, #selector(noop))
+            let edges = EdgeAction.allCases.map { ($0.rawValue, $0.title) }
+            let corners = CornerAction.allCases.map { ($0.rawValue, $0.title) }
+            for (title, key, choices) in [("Slide Right Edge ↕", Pref.edgeRight, edges),
+                                          ("Slide Left Edge ↕", Pref.edgeLeft, edges),
+                                          ("Slide Top Edge ↔", Pref.edgeTop, edges),
+                                          ("Slide Bottom Edge ↔", Pref.edgeBottom, edges),
+                                          ("Double-tap Top-Left Corner", Pref.cornerTopLeft, corners),
+                                          ("Double-tap Top-Right Corner", Pref.cornerTopRight, corners),
+                                          ("Double-tap Bottom-Right Corner", Pref.cornerBottomRight, corners)] {
+                let current = defaults.string(forKey: key)
+                let currentTitle = choices.first { $0.0 == current }?.1 ?? "Nothing"
+                let parent = item("\(title):  \(currentTitle)", #selector(noop))
                 parent.indentationLevel = 1
                 let sub = NSMenu()
-                let current = defaults.string(forKey: key)
-                for action in CornerAction.allCases {
-                    let choice = item(action.title, #selector(pickCorner(_:)), on: action.rawValue == current)
-                    choice.representedObject = [key, action.rawValue]
+                for (value, name) in choices {
+                    let choice = item(name, #selector(pickCorner(_:)), on: value == current)
+                    choice.representedObject = [key, value]
                     sub.addItem(choice)
                 }
                 parent.submenu = sub

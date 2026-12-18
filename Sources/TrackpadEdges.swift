@@ -20,6 +20,44 @@ enum MediaKey: Int {
     }
 }
 
+/// What sliding along an edge does (chosen in the menu). Up / right = more or next.
+enum EdgeAction: String, CaseIterable {
+    case none, volume, brightness, keyboardLight, tracks, spaces
+
+    var title: String {
+        switch self {
+        case .none: "Nothing"
+        case .volume: "Volume"
+        case .brightness: "Screen Brightness"
+        case .keyboardLight: "Keyboard Light"
+        case .tracks: "Previous / Next Track"
+        case .spaces: "Switch Desktop (Spaces)"
+        }
+    }
+
+    /// Stepped actions repeat while the finger slides; the others fire once per swipe.
+    var steps: (up: MediaKey, down: MediaKey)? {
+        switch self {
+        case .volume: (.soundUp, .soundDown)
+        case .brightness: (.brightnessUp, .brightnessDown)
+        case .keyboardLight: (.lightUp, .lightDown)
+        default: nil
+        }
+    }
+
+    func swipe(forward: Bool) {
+        switch self {
+        case .tracks: (forward ? MediaKey.next : .previous).press()
+        case .spaces: DispatchQueue.main.async { KeyboardTap.post(forward ? 124 : 123, flags: .maskControl) }
+        default: break
+        }
+    }
+
+    static func current(_ prefKey: String) -> EdgeAction {
+        EdgeAction(rawValue: UserDefaults.standard.string(forKey: prefKey) ?? "") ?? .none
+    }
+}
+
 /// What a double tap in a corner of the trackpad does (chosen in the menu).
 enum CornerAction: String, CaseIterable {
     case none, dictation, mute, playPause, showDesktop, clipboardHistory, missionControl, lockScreen
@@ -40,8 +78,8 @@ enum CornerAction: String, CaseIterable {
 
 /// Trackpad edges and corners: one finger sliding along an edge changes a setting, and a double tap
 /// in a top corner runs an action.
-///  • right edge ↕ volume · left edge ↕ screen brightness · top edge ↔ keyboard light
-///  • bottom edge ← → previous / next track
+///  • each edge's action is picked in the menu (defaults: right ↕ volume, left ↕ brightness,
+///    top ↔ keyboard light, bottom ↔ previous / next track)
 ///  • double tap top-left / top-right / bottom-right corner: the action picked in the menu
 /// Touches come from Apple's private MultitouchSupport framework (the one BetterTouchTool uses).
 /// While a finger slides along an edge the pointer stays where it was.
@@ -140,7 +178,7 @@ final class TrackpadEdges {
         touching = true
         origin = p; lastStep = p; startTime = time
         zone = Self.zone(of: p)
-        mode = zone == .none ? .ignored : .pending
+        mode = zone == .none || (!zone.isCorner && edgeAction == .none) ? .ignored : .pending
         pointer = CGEvent(source: nil)?.location ?? .zero
         if zone.isCorner {
             cornerTouchTime = ProcessInfo.processInfo.systemUptime
@@ -164,16 +202,25 @@ final class TrackpadEdges {
         CGWarpMouseCursorPosition(pointer)   // the pointer stays put while the finger slides
         guard mode == .sliding else { return }
 
-        switch zone {
-        case .right: steps(p.y - lastStep.y, \.y, up: .soundUp, down: .soundDown)
-        case .left: steps(p.y - lastStep.y, \.y, up: .brightnessUp, down: .brightnessDown)
-        case .top: steps(p.x - lastStep.x, \.x, up: .lightUp, down: .lightDown)
-        case .bottom where abs(dx) > Self.skipDistance:
-            let key: MediaKey = dx > 0 ? .next : .previous
-            key.press()
-            Self.log.notice("bottom edge swipe → \(dx > 0 ? "next" : "previous", privacy: .public) track")
+        let action = edgeAction
+        let vertical = zone == .left || zone == .right
+        if let keys = action.steps {
+            steps(vertical ? p.y - lastStep.y : p.x - lastStep.x, vertical ? \.y : \.x, up: keys.up, down: keys.down)
+        } else if abs(vertical ? dy : dx) > Self.skipDistance {
+            let forward = (vertical ? dy : dx) > 0
+            action.swipe(forward: forward)
+            Self.log.notice("\(self.zone.rawValue, privacy: .public) edge swipe → \(action.rawValue, privacy: .public) \(forward ? "forward" : "back", privacy: .public)")
             mode = .done
-        default: break
+        }
+    }
+
+    private var edgeAction: EdgeAction {
+        switch zone {
+        case .left: .current(Pref.edgeLeft)
+        case .right: .current(Pref.edgeRight)
+        case .top: .current(Pref.edgeTop)
+        case .bottom: .current(Pref.edgeBottom)
+        default: .none
         }
     }
 
