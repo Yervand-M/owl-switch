@@ -22,11 +22,12 @@ enum MediaKey: Int {
 
 /// What a double tap in a corner of the trackpad does (chosen in the menu).
 enum CornerAction: String, CaseIterable {
-    case none, mute, playPause, showDesktop, clipboardHistory, missionControl, lockScreen
+    case none, dictation, mute, playPause, showDesktop, clipboardHistory, missionControl, lockScreen
 
     var title: String {
         switch self {
         case .none: "Nothing"
+        case .dictation: "Dictation (Return sends)"
         case .mute: "Mute / Unmute"
         case .playPause: "Play / Pause"
         case .showDesktop: "Show Desktop"

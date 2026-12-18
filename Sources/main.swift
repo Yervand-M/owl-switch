@@ -25,6 +25,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let keyboard = KeyboardTap()
     private lazy var historyMenu = HistoryMenu(history: history, toast: toast)
     private lazy var finderCut = FinderCut(toast: toast)
+    private lazy var dictation = Dictation(toast: toast)
     private let showDesktop = ShowDesktop()
     private let trackpad = TrackpadEdges()
     private var statusItem: NSStatusItem!
@@ -39,7 +40,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         defaults.register(defaults: [Pref.clipboardHistory: true, Pref.finderCut: true, Pref.showDesktop: true,
                                      Pref.trackpadEdges: true, Pref.cornerTopLeft: CornerAction.showDesktop.rawValue,
-                                     Pref.cornerTopRight: CornerAction.mute.rawValue,
+                                     Pref.cornerTopRight: CornerAction.dictation.rawValue,
                                      Pref.cornerBottomRight: CornerAction.showDesktop.rawValue])
 
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -55,7 +56,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         history.isEnabled = defaults.bool(forKey: Pref.clipboardHistory)
         history.start()
         let finderCut = self.finderCut
-        keyboard.handlers = [{ [weak self] in self?.handleHistoryKey($0) ?? false }, finderCut.handle, showDesktop.handle]
+        keyboard.handlers = [{ [weak self] in self?.handleHistoryKey($0) ?? false }, finderCut.handle, showDesktop.handle,
+                             dictation.handle]
         let trackpad = self.trackpad
         keyboard.clickFilter = trackpad.shouldSwallowClick
         TrackpadEdges.shared = trackpad
@@ -208,6 +210,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func runCorner(_ action: CornerAction) {
         switch action {
         case .none: break
+        case .dictation: dictation.start()
         case .mute: MediaKey.mute.press()
         case .playPause: MediaKey.playPause.press()
         case .showDesktop: showDesktop.toggle()
