@@ -15,7 +15,7 @@ enum Pref {
     static let trackpadEdges = "trackpadEdgesEnabled"
     static let cornerTopLeft = "cornerTopLeft"
     static let cornerTopRight = "cornerTopRight"
-    static let cornerBottomRight = "cornerBottomRight"
+    static let cornerBottomRight = "cornerBottomRight", cornerBottomLeft = "cornerBottomLeft"
     static let edgeLeft = "edgeLeft", edgeRight = "edgeRight", edgeTop = "edgeTop", edgeBottom = "edgeBottom"
 }
 
@@ -43,6 +43,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                      Pref.trackpadEdges: true, Pref.cornerTopLeft: CornerAction.showDesktop.rawValue,
                                      Pref.cornerTopRight: CornerAction.dictation.rawValue,
                                      Pref.cornerBottomRight: CornerAction.showDesktop.rawValue,
+                                     Pref.cornerBottomLeft: CornerAction.codexDictation.rawValue,
                                      Pref.edgeRight: EdgeAction.volume.rawValue, Pref.edgeLeft: EdgeAction.brightness.rawValue,
                                      Pref.edgeTop: EdgeAction.keyboardLight.rawValue, Pref.edgeBottom: EdgeAction.tracks.rawValue])
 
@@ -154,7 +155,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                           ("Slide Bottom Edge ↔", Pref.edgeBottom, edges),
                                           ("Double-tap Top-Left Corner", Pref.cornerTopLeft, corners),
                                           ("Double-tap Top-Right Corner", Pref.cornerTopRight, corners),
-                                          ("Double-tap Bottom-Right Corner", Pref.cornerBottomRight, corners)] {
+                                          ("Double-tap Bottom-Right Corner", Pref.cornerBottomRight, corners),
+                                          ("Double-tap Bottom-Left Corner", Pref.cornerBottomLeft, corners)] {
                 let current = defaults.string(forKey: key)
                 let currentTitle = choices.first { $0.0 == current }?.1 ?? "Nothing"
                 let parent = item("\(title):  \(currentTitle)", #selector(noop))
@@ -217,7 +219,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func runCorner(_ action: CornerAction) {
         switch action {
         case .none: break
-        case .dictation: dictation.start()
+        case .dictation: dictation.startClaude()
+        case .codexDictation: dictation.startCodex()
         case .mute: MediaKey.mute.press()
         case .playPause: MediaKey.playPause.press()
         case .showDesktop: showDesktop.toggle()

@@ -19,7 +19,7 @@
 | **Ctrl+X → Ctrl+V** to move files | **⌘X → ⌘V** in Finder moves the files. Normally Finder can't cut files. |
 | **Win+D** show desktop | **⌥ Option+D** clears every window off the screen. Press it again to bring them all back, or open one app from the Dock to bring back just that one. |
 | Volume/brightness sliders, media keys | **Trackpad edges:** slide one finger along the right edge for volume, the left for brightness, the top for keyboard light; swipe the bottom edge to skip tracks. **Every edge is configurable** in the owl menu (Volume, Brightness, Keyboard Light, Tracks, Switch Desktop (Spaces) or Nothing). **Double-tap a corner:** bottom-right minimizes all apps (like Win+D), top-left Show Desktop, top-right **smart dictation**; pick any of 7 actions in the menu. |
-| Win+H voice typing | **Smart dictation:** double-tap the top-right trackpad corner. From any app it brings **Claude** forward and presses Claude's own **Dictate** button (in Codex it uses Codex's mic; elsewhere macOS Dictation). **Return** stops it, waits until your words are in the box, and sends. |
+| Win+H voice typing | **Smart dictation:** double-tap the top-right trackpad corner. From any app it brings **Claude** forward and presses Claude's own **Dictate** button. **Bottom-left corner** does the same for **Codex** (its own ⌘⇧D dictation). Other apps get macOS Dictation. **Return** stops it, waits until your words are in the box, and sends. |
 | "Never sleep" power plan | **Left-click the owl** and the Mac stays fully awake, even with the lid closed and no external display. Good for AI agents, downloads and builds. |
 
 - 👀 Owl's eyes open: staying awake. 😌 Eyes closed: normal sleep.

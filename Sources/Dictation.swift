@@ -1,7 +1,7 @@
 import AppKit
 
 /// Smart dictation (built for Claude and Codex, works in most apps):
-///  1. If the app has its own dictation button (Claude's "Dictate", Codex's mic), it presses that one.
+///  1. Claude: presses its own "Dictate" button. Codex: uses its own Toggle Dictation shortcut (⌘⇧D).
 ///     Otherwise it focuses the app's message box and starts macOS Dictation from the Edit menu.
 ///  2. The next Return stops dictation, waits until the words have landed in the box, then presses Return to send.
 /// Escape (or switching apps) cancels the Return trick and leaves dictation to macOS.
@@ -17,34 +17,48 @@ final class Dictation {
     init(toast: Toast) { self.toast = toast }
 
     private static let claude = "com.anthropic.claudefordesktop", codex = "com.openai.codex"
+    private var codexShortcut = false   // Codex dictation runs through its own ⌘⇧D shortcut
 
     /// Main thread. Dictates into Claude or Codex when one is in front; from any other app it brings
     /// Claude forward first (opening it if needed), then starts dictation there.
-    func start(bringClaude: Bool = true) {
+    func startClaude() { start(bring: Self.claude, unless: [Self.claude, Self.codex]) }
+
+    /// Main thread. Brings Codex forward (from any app, Claude included), then starts Codex's own dictation.
+    func startCodex() { start(bring: Self.codex, unless: [Self.codex]) }
+
+    private func start(bring target: String, unless keep: [String]) {
         guard let app = NSWorkspace.shared.frontmostApplication else { return }
-        if bringClaude, ![Self.claude, Self.codex].contains(app.bundleIdentifier ?? "") {
-            if let running = NSRunningApplication.runningApplications(withBundleIdentifier: Self.claude).first {
-                running.activate()
-                whenFront(running.processIdentifier, tries: 25)
-            } else if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: Self.claude) {
-                NSWorkspace.shared.openApplication(at: url, configuration: .init()) { [self] opened, _ in
-                    guard let pid = opened?.processIdentifier else { return }
-                    DispatchQueue.main.async { self.whenFront(pid, tries: 60) }
-                }
+        if keep.contains(app.bundleIdentifier ?? "") { return dictate(in: app) }
+        if let running = NSRunningApplication.runningApplications(withBundleIdentifier: target).first {
+            running.activate()
+            whenFront(running.processIdentifier, tries: 25)
+        } else if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: target) {
+            NSWorkspace.shared.openApplication(at: url, configuration: .init()) { [self] opened, _ in
+                guard let pid = opened?.processIdentifier else { return }
+                DispatchQueue.main.async { self.whenFront(pid, tries: 60) }
             }
-            return
         }
+    }
+
+    private func remember(_ app: NSRunningApplication, button: AXUIElement?, box: AXUIElement?, shortcut: Bool) {
+        lock.lock()
+        activePid = app.processIdentifier; startedAt = ProcessInfo.processInfo.systemUptime
+        appButton = button; messageBox = box; codexShortcut = shortcut
+        lock.unlock()
+    }
+
+    private func dictate(in app: NSRunningApplication) {
         let ax = AXUIElementCreateApplication(app.processIdentifier)
         AXUIElementSetMessagingTimeout(ax, 0.5)
         // Electron apps (Claude, Codex) only build their accessibility tree when asked.
         AXUIElementSetAttributeValue(ax, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+        if app.bundleIdentifier == Self.codex {
+            KeyboardTap.post(Key.d, flags: [.maskCommand, .maskShift])   // Codex: Toggle Dictation
+            return remember(app, button: nil, box: lowestTextBox(ax)?.0, shortcut: true)
+        }
         if let button = dictationButton(ax) {
             AXUIElementPerformAction(button, "AXPress" as CFString)
-            lock.lock()
-            activePid = app.processIdentifier; startedAt = ProcessInfo.processInfo.systemUptime
-            appButton = button; messageBox = lowestTextBox(ax)?.0
-            lock.unlock()
-            return
+            return remember(app, button: button, box: lowestTextBox(ax)?.0, shortcut: false)
         }
         let delay = hasTextFocus(ax) ? 0.0 : (focusMessageBox(ax) ? 0.25 : 0.0)
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [self] in
@@ -53,14 +67,14 @@ final class Dictation {
                 toast.show("No dictation in this app")
                 return
             }
-            lock.lock(); appButton = nil; activePid = app.processIdentifier; startedAt = ProcessInfo.processInfo.systemUptime; lock.unlock()
+            remember(app, button: nil, box: nil, shortcut: false)
         }
     }
 
     /// Waits (up to tries × 0.1 s) for the app to come to the front and settle, then dictates.
     private func whenFront(_ pid: pid_t, tries: Int) {
-        if NSWorkspace.shared.frontmostApplication?.processIdentifier == pid {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { self.start(bringClaude: false) }
+        if let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier == pid {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { self.dictate(in: app) }
         } else if tries > 0 {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { self.whenFront(pid, tries: tries - 1) }
         }
@@ -71,12 +85,20 @@ final class Dictation {
         let code = Key.code(event)
         guard code == 36 || code == 76 || code == 53, Key.modifiers(event).isEmpty, !Key.isRepeat(event) else { return false }
         lock.lock()
-        let pid = activePid, button = appButton, box = messageBox
+        let pid = activePid, button = appButton, box = messageBox, shortcut = codexShortcut
         let fresh = ProcessInfo.processInfo.systemUptime - startedAt < 600
-        activePid = nil; appButton = nil; messageBox = nil
+        activePid = nil; appButton = nil; messageBox = nil; codexShortcut = false
         lock.unlock()
         guard let pid, fresh, code != 53,
               NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return false }
+        if shortcut {
+            DispatchQueue.main.async { [self] in
+                let last = box.flatMap { attr($0, "AXValue") as? String }
+                KeyboardTap.post(Key.d, flags: [.maskCommand, .maskShift])   // stop Codex dictation
+                sendWhenSettled(box, last: last)
+            }
+            return true
+        }
         if let button {
             DispatchQueue.main.async { [self] in
                 if (attr(button, "AXValue") as? Int ?? 1) != 0 { AXUIElementPerformAction(button, "AXPress" as CFString) }
